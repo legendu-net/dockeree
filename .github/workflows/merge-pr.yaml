@@ -1,0 +1,69 @@
+name: Merge PR
+on:
+  # The Claude review runs with `track_progress`, which creates its tracking
+  # comment when the review *starts* and then edits that same comment as the
+  # review progresses. The AUTO_MERGE_APPROVED marker therefore lands via an
+  # edit, so `issue_comment: created` fires far too early (the head commit is
+  # still seconds old and the marker is not written yet). Waiting for
+  # `PR Workflow` to complete is what reliably lands after any marker has been
+  # written and after the head-commit age gate has been cleared. The review is
+  # its last job (it runs after lint/test), so that completion is also when
+  # every check is green and `mergeable_state == clean`, which the merge gate
+  # additionally needs. Add any other required PR workflow names here as well.
+  # Renaming any listed workflow silently disables the trigger.
+  workflow_run:
+    workflows:
+      - PR Workflow
+      - CodeQL
+      - Run Tests
+      - automerge
+    types:
+      - completed
+  # Kept for approvals that come from a human rather than from Claude.
+  #
+  # `issue_comment: created` is deliberately absent: the only comment created on
+  # a PR here is the review's tracking comment, created seconds after the push,
+  # when the head commit is still under the age gate and the marker has not been
+  # written. A marker typed by hand is picked up by the cron, or immediately via
+  # `workflow_dispatch`.
+  pull_request_review:
+    types:
+      - submitted
+  # Backstop for anything the event triggers miss.
+  schedule:
+    - cron: '0 * * * *'
+      timezone: 'America/Los_Angeles'
+  # Manual escape hatch. Run with `dry_run` to have the tool log its per-PR
+  # `Skipping auto-merge of PR #N: <reason>` verdicts without merging anything,
+  # which is the fastest way to diagnose why a PR is not being picked up.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Log eligible PRs without merging them
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  merge_pull_request:
+    # A triggering workflow that failed, was cancelled or was skipped left the
+    # PR unmergeable or wrote no marker, so there is nothing new to act on.
+    # This job checks out no PR code, so the elevated `workflow_run` context is
+    # never exposed to PR-controlled input.
+    if: |
+      github.event_name != 'workflow_run'
+      || github.event.workflow_run.conclusion == 'success'
+    concurrency:
+      # Every run rescans all open PRs, so overlapping runs are pure duplicate
+      # work and the newest run always sees the freshest state. Do not cancel
+      # in progress: a run cancelled midway through the merge API call is worse
+      # than a redundant one. This is set on the job rather than the workflow
+      # so that a run whose `if` skips the job never joins the group, where it
+      # would replace (cancel) another PR's pending merge run.
+      group: merge-pull-request
+      cancel-in-progress: false
+    uses: legendu-net/.github/.github/workflows/merge-pr.yaml@main
+    with:
+      dry_run: ${{ inputs.dry_run || false }}
+    secrets: inherit
