@@ -16,7 +16,6 @@ on:
       - PR Workflow
       - CodeQL
       - Run Tests
-      - automerge
     types:
       - completed
   # Kept for approvals that come from a human rather than from Claude.
